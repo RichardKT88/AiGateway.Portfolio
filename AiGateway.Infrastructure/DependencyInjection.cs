@@ -1,7 +1,8 @@
-using AiGateway.Domain.Abstractions;
 using AiGateway.Infrastructure.Providers;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OpenAI;
 
 namespace AiGateway.Infrastructure;
 
@@ -9,13 +10,20 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
-        services.Configure<OpenAiOptions>(config.GetSection("AiProviders:OpenAI"));
-        services.Configure<AnthropicOptions>(config.GetSection("AiProviders:Anthropic"));
+        var openAiKey = config["AiProviders:OpenAI:ApiKey"]!;
+        var openAiModel = config["AiProviders:OpenAI:DefaultModel"] ?? "gpt-4o-mini";
 
-        services.AddHttpClient<IAiChatProvider, OpenAiChatProvider>();
-        services.AddHttpClient<IAiChatProvider, AnthropicChatProvider>();
+        services.AddKeyedChatClient("OpenAI", _ =>
+            new OpenAIClient(openAiKey)
+                .GetChatClient(openAiModel)
+                .AsIChatClient());
 
-        services.AddSingleton<IAiChatProviderFactory, AiChatProviderFactory>();
+        services.AddHttpClient();
+        services.AddKeyedSingleton<IChatClient>("Anthropic", (sp, _) =>
+            new AnthropicChatClient(
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(),
+                config["AiProviders:Anthropic:ApiKey"]!,
+                config["AiProviders:Anthropic:DefaultModel"] ?? "claude-sonnet-4-6"));
 
         return services;
     }

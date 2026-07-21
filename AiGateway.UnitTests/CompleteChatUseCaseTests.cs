@@ -1,32 +1,64 @@
 using AiGateway.Application.UseCases;
-using AiGateway.Domain.Models;
-using AiGateway.Infrastructure.Providers;
 using AiGateway.UnitTests.Fakes;
 using FluentAssertions;
-using NSubstitute;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AiGateway.UnitTests;
 
 public class CompleteChatUseCaseTests
 {
-    [Fact]
-    public async Task ExecuteAsync_DeveResolverProvedorEDelegarChamada()
+    private static IServiceProvider BuildServiceProvider(params (string Key, FakeChatClient Client)[] registrations)
     {
-        var fakeProvider = new FakeAiChatProvider("OpenAI")
-        {
-            ResponseToReturn = new AiChatResponse("Olá!", "OpenAI", 5)
-        };
+        var services = new ServiceCollection();
 
-        var factory = Substitute.For<IAiChatProviderFactory>();
-        factory.GetProvider("OpenAI").Returns(fakeProvider);
+        foreach (var (key, client) in registrations)
+            services.AddKeyedSingleton<IChatClient>(key, client);
 
-        var useCase = new CompleteChatUseCase(factory);
-        var request = new AiChatRequest("Diga olá");
+        return services.BuildServiceProvider();
+    }
 
-        var result = await useCase.ExecuteAsync("OpenAI", request);
+    [Theory]
+    [InlineData("OpenAI")]
+    [InlineData("Anthropic")]
+    public async Task ExecuteAsync_ComProvedorRegistrado_DeveRetornarRespostaDoProvedorCorreto(string providerName)
+    {
+        var expectedClient = new FakeChatClient { ResponseText = $"resposta de {providerName}" };
+        var otherClient = new FakeChatClient { ResponseText = "não deveria vir daqui" };
 
-        result.Content.Should().Be("Olá!");
-        result.ProviderUsed.Should().Be("OpenAI");
-        factory.Received(1).GetProvider("OpenAI");
+        var provider = providerName == "OpenAI"
+            ? BuildServiceProvider(("OpenAI", expectedClient), ("Anthropic", otherClient))
+            : BuildServiceProvider(("OpenAI", otherClient), ("Anthropic", expectedClient));
+
+        var useCase = new CompleteChatUseCase(provider);
+
+        var result = await useCase.ExecuteAsync(providerName, "Diga olá");
+
+        result.Should().Be($"resposta de {providerName}");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DeveEnviarOPromptComoMensagemDeUsuario()
+    {
+        var fakeClient = new FakeChatClient();
+        var provider = BuildServiceProvider(("OpenAI", fakeClient));
+        var useCase = new CompleteChatUseCase(provider);
+
+        await useCase.ExecuteAsync("OpenAI", "Explique CQRS em uma frase");
+
+        fakeClient.LastMessagesReceived.Should().ContainSingle(m =>
+            m.Role == ChatRole.User && m.Text == "Explique CQRS em uma frase");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ComProvedorNaoRegistrado_DeveLancarExcecaoComMensagemClara()
+    {
+        var provider = BuildServiceProvider(("OpenAI", new FakeChatClient()));
+        var useCase = new CompleteChatUseCase(provider);
+
+        var act = async () => await useCase.ExecuteAsync("Gemini", "Diga olá");
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*Gemini*OpenAI*Anthropic*");
     }
 }

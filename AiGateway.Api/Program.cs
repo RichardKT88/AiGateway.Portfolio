@@ -21,10 +21,12 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-app.MapPost("/api/chat/{provider}", async (string provider, AiChatRequest request, CompleteChatUseCase useCase, CancellationToken ct) =>
+app.MapPost("/api/chat/{provider}", async (string provider, ChatRequestDto request, CompleteChatUseCase useCase, CancellationToken ct) =>
 {
-    var result = await useCase.ExecuteAsync(provider, request, ct);
-    return Results.Ok(result);
+    var content = await useCase.ExecuteAsync(provider, request.Prompt, ct);
+    return Results.Ok(new { content, providerUsed = provider });
 });
 
 app.Run();
+
+public record ChatRequestDto(string Prompt);
